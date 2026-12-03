@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import cv2
@@ -44,6 +46,45 @@ def load_base_detector(weights_path: str) -> PPEDetector:
 @st.cache_resource
 def load_incident_store() -> IncidentStore:
     return IncidentStore()
+
+
+@st.cache_data(ttl=3600)
+def get_ice_servers() -> list[dict]:
+    """Build ICE server list (reads optional Metered/custom TURN creds from st.secrets)."""
+    fallback_stun = [
+        {"urls": ["stun:stun.l.google.com:19302"]},
+        {"urls": ["stun:stun1.l.google.com:19302"]},
+        {"urls": ["stun:stun.cloudflare.com:3478"]},
+    ]
+    try:
+        secrets = st.secrets
+    except Exception:
+        return fallback_stun
+
+    # 1. Dynamic Metered.ca TURN API (free 20 GB/mo account)
+    metered_domain = secrets.get("METERED_DOMAIN", "")
+    metered_key = secrets.get("METERED_API_KEY", "")
+    if metered_domain and metered_key:
+        try:
+            url = f"https://{metered_domain}/api/v1/turn/credentials?apiKey={metered_key}"
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                servers = json.loads(resp.read().decode("utf-8"))
+                if isinstance(servers, list) and servers:
+                    return servers
+        except Exception:
+            pass
+
+    # 2. Static TURN credentials in Streamlit Secrets
+    turn_urls = secrets.get("TURN_URLS", "")
+    turn_user = secrets.get("TURN_USERNAME", "")
+    turn_pass = secrets.get("TURN_CREDENTIAL", "")
+    if turn_urls and turn_user and turn_pass:
+        urls = [u.strip() for u in str(turn_urls).split(",") if u.strip()]
+        return fallback_stun + [
+            {"urls": urls, "username": str(turn_user), "credential": str(turn_pass)}
+        ]
+
+    return fallback_stun
 
 
 class WebRTCInferenceManager:
@@ -302,14 +343,7 @@ with tab_cam:
                 annotated = mgr.submit_and_overlay(bgr)
                 return av.VideoFrame.from_ndarray(annotated, format="bgr24")
 
-            rtc_config = RTCConfiguration(
-                {
-                    "iceServers": [
-                        {"urls": ["stun:stun.l.google.com:19302"]},
-                        {"urls": ["stun:stun1.l.google.com:19302"]},
-                    ]
-                }
-            )
+            rtc_config = RTCConfiguration({"iceServers": get_ice_servers()})
             webrtc_streamer(
                 key="ppe-live-webrtc",
                 mode=WebRtcMode.SENDRECV,
@@ -324,13 +358,27 @@ with tab_cam:
                     },
                     "audio": False,
                 },
-                video_html_attrs={"autoPlay": True, "controls": False, "muted": True},
+                video_html_attrs={
+                    "autoPlay": True,
+                    "controls": False,
+                    "muted": True,
+                    "playsInline": True,
+                    "style": {"width": "100%"},
+                },
                 async_processing=False,
                 sendback_audio=False,
             )
             st.info(
                 "Active violations from the live feed are logged automatically — view evidence in the **Incident Audit Log** tab."
             )
+            with st.expander("WebRTC stuck on 'Connection is taking longer than expected'?"):
+                st.markdown(
+                    """
+                    - **Brave Browser Users:** Brave Shields blocks WebRTC UDP candidates by default. Click the **Brave Lion icon** (or go to `brave://settings/privacy` → set **WebRTC IP Handling Policy** to *Default*) or try **Chrome / Edge**.
+                    - **Strict Wi-Fi / Mobile CGNAT:** Cloud WebRTC behind symmetric NAT needs a **TURN relay**. Create a free account at [metered.ca](https://www.metered.ca/) (20 GB/month free, no card) and add `METERED_DOMAIN` + `METERED_API_KEY` (or `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`) in Streamlit **App Settings → Secrets**.
+                    - **Instant Alternative:** Switch to **📸 Browser Snapshot** above (works over standard HTTPS without WebRTC).
+                    """
+                )
 
     elif cam_mode.startswith("📸"):
         cam_img = st.camera_input("Capture webcam frame")
