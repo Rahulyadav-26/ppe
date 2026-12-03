@@ -1124,10 +1124,11 @@
     async function browserWebcamLoop() {
       if (!webcamRunning) return;
       if (rawWebcam.videoWidth > 0) {
-        canvas.width = rawWebcam.videoWidth;
-        canvas.height = rawWebcam.videoHeight;
-        canvas.getContext("2d").drawImage(rawWebcam, 0, 0);
-        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
+        const scale = Math.min(1, 480 / rawWebcam.videoWidth);
+        canvas.width = Math.round(rawWebcam.videoWidth * scale);
+        canvas.height = Math.round(rawWebcam.videoHeight * scale);
+        canvas.getContext("2d").drawImage(rawWebcam, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.75));
         if (blob && webcamRunning) {
           const p = getParams();
           const fd = new FormData();
@@ -1139,6 +1140,7 @@
           fd.append("zone_preset", p.zone_preset);
           fd.append("zone_points", p.zone_points);
           fd.append("danger_zone_only", p.danger_zone_only);
+          fd.append("imgsz", "416");
           try {
             const res = await fetch("/api/detect/frame", { method: "POST", body: fd });
             const data = await res.json();
@@ -1156,7 +1158,7 @@
           } catch (_) {}
         }
       }
-      if (webcamRunning) setTimeout(browserWebcamLoop, 100);
+      if (webcamRunning) setTimeout(browserWebcamLoop, 30);
     }
 
     document.getElementById("startWebcamBtn").addEventListener("click", async () => {
@@ -1288,6 +1290,9 @@
     });
 
     // Init
+    if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      document.getElementById("webcamMode").value = "browser";
+    }
     loadSystemInfo();
     loadIncidents();
   </script>

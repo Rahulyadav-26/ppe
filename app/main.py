@@ -91,13 +91,14 @@ def _build_detector_for_params(
     zone_points: list[tuple[float, float]] | None = None,
     zone_name: str = "High-Risk Zone",
     danger_zone_only: bool = False,
+    imgsz: int | None = None,
 ) -> PPEDetector:
     return base.clone_with_config(
         DetectorConfig(
             weights_path=base.config.weights_path,
             conf_threshold=max(0.05, min(0.95, conf)),
             iou_threshold=max(0.10, min(0.90, iou)),
-            imgsz=base.config.imgsz,
+            imgsz=imgsz if imgsz is not None else base.config.imgsz,
             device=base.config.device,
             check_helmet=check_helmet,
             check_vest=check_vest,
@@ -153,6 +154,7 @@ async def lifespan(application: FastAPI):
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     weights = _get_weights_path()
     detector = PPEDetector(DetectorConfig(weights_path=weights))
+    detector.analyze_frame(np.zeros((320, 320, 3), dtype=np.uint8), annotate=False)
     incident_store = IncidentStore()
     job_manager = VideoJobManager(
         detector=detector,
@@ -278,6 +280,7 @@ async def detect_webcam_frame(
     zone_preset: str = Form("none"),
     zone_points: str = Form(""),
     danger_zone_only: bool = Form(False),
+    imgsz: int = Form(416),
 ) -> ImageDetectionResponse:
     """Process a single webcam frame from browser getUserMedia."""
     raw_bytes = await file.read()
@@ -293,6 +296,7 @@ async def detect_webcam_frame(
         draw_trails=False,
         zone_points=zone_pts,
         danger_zone_only=danger_zone_only,
+        imgsz=max(320, min(640, imgsz)),
     )
     annotated, analysis = detector.analyze_frame(img, annotate=True)
     if analysis.violation_count > 0:

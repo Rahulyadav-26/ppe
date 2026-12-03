@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import cv2
@@ -21,7 +22,7 @@ except ImportError:
 
 from ppe_detector.audit import IncidentStore
 from ppe_detector.config import DEFAULT_SAMPLE_VIDEO, DEFAULT_WEIGHTS_PATH, DetectorConfig
-from ppe_detector.engine import PPEDetector
+from ppe_detector.engine import FrameAnalysis, PPEDetector
 from ppe_detector.tracker import WorkerTracker
 from ppe_detector.video import process_video_file
 from ppe_detector.zones import PRESET_ZONES
@@ -35,12 +36,87 @@ st.set_page_config(
 
 @st.cache_resource
 def load_base_detector(weights_path: str) -> PPEDetector:
-    return PPEDetector(DetectorConfig(weights_path=Path(weights_path)))
+    det = PPEDetector(DetectorConfig(weights_path=Path(weights_path)))
+    det.analyze_frame(np.zeros((320, 320, 3), dtype=np.uint8), annotate=False)
+    return det
 
 
 @st.cache_resource
 def load_incident_store() -> IncidentStore:
     return IncidentStore()
+
+
+class WebRTCInferenceManager:
+    """Decoupled background YOLOv8n worker so WebRTC video stays smooth without queue lag."""
+
+    def __init__(
+        self,
+        detector: PPEDetector,
+        incident_store: IncidentStore,
+        smoothing: int,
+    ) -> None:
+        self.lock = threading.Lock()
+        self.detector = detector
+        self.incident_store = incident_store
+        self.smoothing = smoothing
+        self.tracker = WorkerTracker(smoothing_window=smoothing)
+        self.latest_input: np.ndarray | None = None
+        self.latest_analysis: FrameAnalysis | None = None
+        self.latest_shape: tuple[int, int] | None = None
+        self.new_frame_event = threading.Event()
+        self._stop = False
+        self._thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._thread.start()
+
+    def update_config(self, detector: PPEDetector, smoothing: int) -> None:
+        with self.lock:
+            self.detector = detector
+            if self.smoothing != smoothing:
+                self.tracker = WorkerTracker(smoothing_window=smoothing)
+                self.smoothing = smoothing
+
+    def clear_overlay(self) -> None:
+        with self.lock:
+            self.latest_analysis = None
+            self.latest_shape = None
+            self.latest_input = None
+
+    def _worker_loop(self) -> None:
+        while not self._stop:
+            if not self.new_frame_event.wait(timeout=1.0):
+                continue
+            self.new_frame_event.clear()
+            with self.lock:
+                frame = self.latest_input
+                det = self.detector
+                trk = self.tracker
+            if frame is None:
+                continue
+            try:
+                _, analysis = det.analyze_frame(frame, annotate=False, tracker=trk)
+                if analysis.violation_count > 0:
+                    snap = det.draw_annotations(frame, analysis)
+                    self.incident_store.record_analysis(
+                        source="browser-webrtc",
+                        analysis=analysis,
+                        annotated_frame=snap,
+                    )
+                with self.lock:
+                    self.latest_analysis = analysis
+                    self.latest_shape = frame.shape[:2]
+            except Exception:
+                time.sleep(0.05)
+
+    def submit_and_overlay(self, bgr: np.ndarray) -> np.ndarray:
+        with self.lock:
+            self.latest_input = bgr
+            det = self.detector
+            analysis = self.latest_analysis
+            shape = self.latest_shape
+        self.new_frame_event.set()
+        if analysis is not None and shape == bgr.shape[:2]:
+            return det.draw_annotations(bgr, analysis)
+        return bgr
 
 
 st.title("🦺 PPE Guard AI — Safety Compliance & Tracking")
@@ -184,36 +260,46 @@ with tab_cam:
                 "Install them or use Browser Snapshot mode."
             )
         else:
+            speed_choice = st.selectbox(
+                "Live Camera Speed / Accuracy",
+                options=[
+                    "⚡ Fast (320px — Smooth on Cloud)",
+                    "⚖️ Balanced (416px)",
+                    "🎯 High Detail (640px — Best on Local CPU/GPU)",
+                ],
+                index=0,
+            )
+            cam_imgsz = 320 if "320" in speed_choice else (416 if "416" in speed_choice else 640)
+            cam_detector = base_detector.clone_with_config(
+                DetectorConfig(
+                    weights_path=Path(weights),
+                    conf_threshold=conf,
+                    iou_threshold=iou,
+                    imgsz=cam_imgsz,
+                    check_helmet=check_helmet,
+                    check_vest=check_vest,
+                    smoothing_window=smoothing,
+                    draw_trails=draw_trails,
+                    danger_zone_points=PRESET_ZONES.get(zone_choice),
+                    danger_zone_only=zone_only,
+                )
+            )
             st.caption(
-                "Streams live frames directly from your browser camera via WebRTC (works on Streamlit Cloud & localhost). "
+                "Streams live browser camera frames via WebRTC with decoupled async YOLOv8n inference for lag-free video. "
                 "Click **START** and allow camera permission."
             )
-            if "webrtc_shared" not in st.session_state:
-                st.session_state["webrtc_shared"] = {
-                    "lock": threading.Lock(),
-                    "detector": detector,
-                    "tracker": WorkerTracker(smoothing_window=smoothing),
-                    "smoothing": smoothing,
-                }
-            shared = st.session_state["webrtc_shared"]
-            with shared["lock"]:
-                shared["detector"] = detector
-                if shared["smoothing"] != smoothing:
-                    shared["tracker"] = WorkerTracker(smoothing_window=smoothing)
-                    shared["smoothing"] = smoothing
+            if "webrtc_mgr" not in st.session_state:
+                st.session_state["webrtc_mgr"] = WebRTCInferenceManager(
+                    detector=cam_detector,
+                    incident_store=incident_store,
+                    smoothing=smoothing,
+                )
+            mgr: WebRTCInferenceManager = st.session_state["webrtc_mgr"]
+            mgr.update_config(cam_detector, smoothing)
 
             def webrtc_video_callback(frame: "av.VideoFrame") -> "av.VideoFrame":
                 bgr = frame.to_ndarray(format="bgr24")
-                with shared["lock"]:
-                    det = shared["detector"]
-                    trk = shared["tracker"]
-                annotated, analysis = det.analyze_frame(bgr, annotate=True, tracker=trk)
-                if analysis.violation_count > 0:
-                    incident_store.record_analysis(
-                        source="browser-webrtc",
-                        analysis=analysis,
-                        annotated_frame=annotated,
-                    )
+                annotated = mgr.submit_and_overlay(bgr)
                 return av.VideoFrame.from_ndarray(annotated, format="bgr24")
 
             rtc_config = RTCConfiguration(
@@ -229,12 +315,17 @@ with tab_cam:
                 mode=WebRtcMode.SENDRECV,
                 rtc_configuration=rtc_config,
                 video_frame_callback=webrtc_video_callback,
+                on_video_ended=mgr.clear_overlay,
                 media_stream_constraints={
-                    "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
+                    "video": {
+                        "width": {"ideal": 480, "max": 640},
+                        "height": {"ideal": 360, "max": 480},
+                        "frameRate": {"ideal": 15, "max": 20},
+                    },
                     "audio": False,
                 },
-                async_processing=True,
-                video_receiver_size=1,
+                video_html_attrs={"autoPlay": True, "controls": False, "muted": True},
+                async_processing=False,
                 sendback_audio=False,
             )
             st.info(
@@ -309,6 +400,12 @@ with tab_image:
         frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         annotated, analysis = detector.analyze_frame(frame, annotate=True)
         if analysis.violation_count > 0:
+            incident_store.record_analysis(
+                source=f"streamlit-image:{uploaded_img.name}",
+                analysis=analysis,
+                annotated_frame=annotated,
+                bypass_cooldown=True,
+            )
             st.error(" | ".join(analysis.alert_messages))
         else:
             st.success(f"✅ {analysis.worker_count} workers detected, all compliant.")
