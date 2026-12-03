@@ -1,0 +1,25 @@
+services:
+  api:
+    build:
+      context: .
+      target: api
+    image: ppe-guard-api:latest
+    container_name: ppe-guard-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./outputs:/app/outputs
+      - ./uploads:/app/uploads
+    restart: unless-stopped
+
+  streamlit:
+    build:
+      context: .
+      target: streamlit
+    image: ppe-guard-streamlit:latest
+    container_name: ppe-guard-streamlit
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./outputs:/app/outputs
+    restart: unless-stopped

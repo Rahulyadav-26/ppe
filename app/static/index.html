@@ -1,0 +1,1295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PPE Guard AI — Industrial Safety Vision Command Center</title>
+  <style>
+    :root {
+      --bg: #080c12;
+      --bg-grad: radial-gradient(circle at 12% 10%, rgba(245, 158, 11, 0.08), transparent 40%),
+                 radial-gradient(circle at 88% 15%, rgba(56, 189, 248, 0.08), transparent 42%);
+      --panel: rgba(17, 24, 35, 0.88);
+      --panel-solid: #111823;
+      --panel-2: #182232;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --accent-glow: rgba(245, 158, 11, 0.25);
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.15);
+      --blue: #38bdf8;
+      --blue-bg: rgba(56, 189, 248, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      background-image: var(--bg-grad);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      background: rgba(10, 14, 21, 0.86);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #f59e0b, #ea580c);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 6px 20px var(--accent-glow);
+      color: #0b0f17;
+      font-weight: 800;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--green-bg);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #86efac;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+      70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+    }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .sys-badge {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+    }
+    .container { max-width: 1380px; margin: 20px auto; padding: 0 20px 48px; }
+
+    /* KPI ROW */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+    .kpi-card.alert-active {
+      border-color: rgba(239, 68, 68, 0.7);
+      box-shadow: 0 0 24px rgba(239, 68, 68, 0.18);
+    }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+    .kpi-value { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .meter-track { height: 6px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin-top: 2px; }
+    .meter-fill { height: 100%; background: linear-gradient(90deg, var(--green), #4ade80); width: 100%; transition: width 0.3s; }
+
+    /* MAIN GRID */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .workspace-grid { grid-template-columns: 1fr; }
+    }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .tab-btn.active {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #0b0f17;
+      border-color: transparent;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      backdrop-filter: blur(10px);
+    }
+    .sidebar-stack { display: flex; flex-direction: column; gap: 16px; }
+    .side-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .hidden { display: none !important; }
+
+    .dropzone {
+      border: 2px dashed var(--border-strong);
+      background: rgba(24, 34, 50, 0.55);
+      border-radius: 12px;
+      padding: 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .dropzone:hover { border-color: var(--accent); background: rgba(245, 158, 11, 0.05); }
+
+    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center; }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      text-decoration: none;
+      transition: transform 0.1s, opacity 0.15s;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary { background: linear-gradient(135deg, #f59e0b, #ea580c); color: #090d14; }
+    .btn-secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong); }
+    .btn-live { background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; }
+    .btn-danger { background: var(--red); color: #fff; }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .zone-bar {
+      margin-top: 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      font-size: 13px;
+    }
+    select, input[type="range"] { accent-color: var(--accent); }
+    .select-dark {
+      background: var(--panel-solid);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+
+    .stage-wrap {
+      position: relative;
+      margin-top: 14px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #04070b;
+    }
+    video, .preview-img {
+      width: 100%;
+      max-height: 520px;
+      display: block;
+      object-fit: contain;
+      background: #04070b;
+    }
+    #roiDrawCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .alert-banner {
+      margin-top: 14px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .alert-red { background: var(--red-bg); border: 1px solid var(--red); color: #fecaca; }
+    .alert-green { background: var(--green-bg); border: 1px solid var(--green); color: #bbf7d0; }
+
+    .progress-wrap { margin-top: 16px; }
+    .progress-track {
+      height: 10px;
+      background: var(--panel-2);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #f59e0b, #fbbf24);
+      transition: width 0.25s;
+    }
+
+    .worker-chip {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .tag-ok { background: var(--green-bg); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .tag-bad { background: var(--red-bg); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+    .tag-zone { background: var(--blue-bg); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+
+    .tune-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .tune-head { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+    .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px; color: var(--muted); }
+    .check-grid label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+    .incident-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      font-size: 12.5px;
+    }
+    .incident-thumb {
+      width: 64px;
+      height: 44px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .audit-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 14px;
+      font-size: 13px;
+    }
+    .audit-table th, .audit-table td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .audit-table th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .spark-canvas {
+      width: 100%;
+      height: 110px;
+      background: rgba(8, 12, 18, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    .timeline-canvas {
+      width: 100%;
+      height: 120px;
+      background: rgba(8, 12, 18, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-top: 14px;
+      display: block;
+    }
+
+    /* Modal lightbox */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(2, 6, 12, 0.84);
+      backdrop-filter: blur(6px);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .modal-card {
+      max-width: 900px;
+      width: 100%;
+      background: var(--panel-solid);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 16px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo-box">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+          <path d="M12 2L4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/>
+          <path d="M9 12l2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <div style="font-size: 17px; font-weight: 800; letter-spacing: -0.01em;">PPE GUARD AI</div>
+        <div style="font-size: 12px; color: var(--muted);">YOLOv8n + Multi-Object Tracker + Safety Zone Telemetry</div>
+      </div>
+      <span class="status-pill"><span class="pulse-dot"></span> ENGINE ONLINE</span>
+    </div>
+    <div class="header-actions">
+      <span id="sysBadge" class="sys-badge">Loading model diagnostics...</span>
+      <a href="/api/incidents/export.csv" class="btn btn-secondary btn-sm">⬇ Export Audit CSV</a>
+      <a href="/docs" target="_blank" class="btn btn-secondary btn-sm">OpenAPI /docs ↗</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TOP KPI TELEMETRY -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-top"><span>Active Workers</span><span>Tracked IDs</span></div>
+        <div class="kpi-value" id="kpiWorkers">0</div>
+        <div class="kpi-sub" id="kpiWorkersSub">Unique tracked: 0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top"><span>PPE Compliance</span><span id="kpiComplianceBadge">READY</span></div>
+        <div class="kpi-value" id="kpiCompliance">100%</div>
+        <div class="meter-track"><div id="kpiComplianceMeter" class="meter-fill"></div></div>
+      </div>
+      <div id="kpiAlertCard" class="kpi-card">
+        <div class="kpi-top"><span>Active Violations</span><span>⚠️ Alerts</span></div>
+        <div class="kpi-value" id="kpiViolations">0</div>
+        <div class="kpi-sub" id="kpiViolationDetail">No Helmet: 0 • No Vest: 0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-top"><span>Engine Performance</span><span id="kpiDevice">CPU</span></div>
+        <div class="kpi-value" id="kpiLatency">-- ms</div>
+        <div class="kpi-sub" id="kpiFps">Throughput: -- FPS</div>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <!-- LEFT MAIN WORKSPACE -->
+      <div>
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="videoTab">🎬 Video &amp; Live Stream</button>
+          <button class="tab-btn" data-tab="webcamTab">📷 Live Camera</button>
+          <button class="tab-btn" data-tab="imageTab">🖼️ Image Inspector</button>
+          <button class="tab-btn" data-tab="auditTab">🚨 Incident Audit Log</button>
+        </div>
+
+        <!-- TAB 1: VIDEO & LIVE SAMPLE STREAM -->
+        <section id="videoTab" class="panel">
+          <div id="videoDropzone" class="dropzone">
+            <input id="videoFileInput" type="file" accept="video/*" class="hidden" />
+            <div style="font-size: 15.5px; font-weight: 700;">Drop Construction / Factory Video Here or Click to Browse</div>
+            <div id="videoFileName" style="font-size: 12.5px; color: var(--muted); margin-top: 5px;">Supports MP4, MOV, AVI, MKV, WEBM • Auto H.264 transcoding + CSV/JSON audit</div>
+          </div>
+
+          <div class="zone-bar">
+            <label style="display:flex; align-items:center; gap:8px;">
+              <strong>Danger Zone ROI:</strong>
+              <select id="zonePresetSelect" class="select-dark">
+                <option value="none" selected>None (Full Frame)</option>
+                <option value="center">Center Work Zone</option>
+                <option value="left">Left Sector</option>
+                <option value="right">Right Sector</option>
+                <option value="custom">Custom Polygon (4 clicks)</option>
+              </select>
+            </label>
+            <button id="clearZoneBtn" class="btn btn-secondary btn-sm hidden">Reset Custom Polygon</button>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color: var(--muted);">
+              <input id="chkZoneOnly" type="checkbox" /> Alert only inside Danger Zone
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button id="processVideoBtn" class="btn btn-primary" disabled>Process Uploaded Video</button>
+            <button id="runDemoBtn" class="btn btn-secondary">▶ Run &amp; Analyze Sample Video</button>
+            <button id="watchLiveWsBtn" class="btn btn-live">🔴 Live Stream Sample (WebSocket)</button>
+            <button id="stopLiveWsBtn" class="btn btn-danger btn-sm hidden">Stop Live Stream</button>
+          </div>
+
+          <!-- Live WebSocket Stage -->
+          <div id="liveStreamWrap" class="hidden">
+            <div id="liveStreamBanner" class="alert-banner alert-green">🔴 Live WebSocket stream initializing...</div>
+            <div class="stage-wrap">
+              <img id="liveStreamImg" class="preview-img" alt="Live PPE stream" />
+              <canvas id="roiDrawCanvas" class="hidden"></canvas>
+            </div>
+          </div>
+
+          <!-- Async Job Progress & Live Preview -->
+          <div id="videoProgressWrap" class="progress-wrap hidden">
+            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px;">
+              <span id="videoStatusText">Processing...</span>
+              <span id="videoPctText">0%</span>
+            </div>
+            <div class="progress-track"><div id="videoProgressFill" class="progress-fill"></div></div>
+            <div class="stage-wrap" style="margin-top: 12px;">
+              <img id="jobLivePreview" class="preview-img hidden" alt="Live processing preview" />
+            </div>
+          </div>
+
+          <!-- Completed Output Video & Timeline -->
+          <div id="videoResultWrap" class="hidden">
+            <div id="videoAlertBanner" class="alert-banner"></div>
+            <div class="stage-wrap">
+              <video id="outputVideoPlayer" controls autoplay loop playsinline></video>
+            </div>
+            <div style="font-size: 12px; color: var(--muted); margin-top: 10px; font-weight: 600;">
+              FRAME-BY-FRAME COMPLIANCE TIMELINE (GREEN = WORKERS • RED = VIOLATIONS)
+            </div>
+            <canvas id="videoTimelineCanvas" class="timeline-canvas"></canvas>
+            <div class="btn-row">
+              <a id="downloadVideoLink" class="btn btn-primary" download="ppe_annotated.mp4">⬇ Download Output MP4</a>
+              <button id="downloadReportJsonBtn" class="btn btn-secondary">⬇ Export Video JSON Report</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: LIVE CAMERA -->
+        <section id="webcamTab" class="panel hidden">
+          <div class="btn-row" style="margin-top: 0;">
+            <select id="webcamMode" class="select-dark">
+              <option value="server_ws" selected>Server / Laptop Webcam (/dev/video0 via WebSocket)</option>
+              <option value="browser">Browser Camera (getUserMedia)</option>
+            </select>
+            <button id="startWebcamBtn" class="btn btn-live">🔴 Start Live Camera</button>
+            <button id="stopWebcamBtn" class="btn btn-danger hidden">Stop Camera</button>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); cursor:pointer;">
+              <input id="chkAudioAlert" type="checkbox" /> 🔊 Audio Alert Chime
+            </label>
+          </div>
+          <div id="webcamAlertBanner" class="alert-banner hidden"></div>
+          <div class="stage-wrap">
+            <video id="rawWebcamVideo" class="hidden" autoplay muted playsinline></video>
+            <img id="webcamAnnotatedImg" class="preview-img hidden" alt="Live webcam feed" />
+          </div>
+        </section>
+
+        <!-- TAB 3: IMAGE INSPECTOR -->
+        <section id="imageTab" class="panel hidden">
+          <div class="btn-row" style="margin-top: 0;">
+            <input id="imageFileInput" type="file" accept="image/*" />
+            <button id="detectImageBtn" class="btn btn-primary">Inspect Image</button>
+          </div>
+          <div id="imageResultWrap" class="hidden">
+            <div id="imageAlertBanner" class="alert-banner"></div>
+            <div class="stage-wrap">
+              <img id="annotatedImagePreview" class="preview-img" alt="Annotated image" />
+            </div>
+            <div id="imageWorkerList" style="display:grid; gap:8px; margin-top:12px;"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: INCIDENT AUDIT LOG -->
+        <section id="auditTab" class="panel hidden">
+          <div class="btn-row" style="margin-top: 0; justify-content: space-between;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <select id="auditFilter" class="select-dark">
+                <option value="">All Violations</option>
+                <option value="NO HELMET">NO HELMET only</option>
+                <option value="NO VEST">NO VEST only</option>
+              </select>
+              <button id="refreshAuditBtn" class="btn btn-secondary btn-sm">↻ Refresh</button>
+              <a href="/api/incidents/export.csv" class="btn btn-primary btn-sm">⬇ Export CSV</a>
+            </div>
+            <button id="clearAuditBtn" class="btn btn-danger btn-sm">Clear Log</button>
+          </div>
+          <div id="auditStatsLine" style="font-size: 13px; color: var(--muted); margin-top: 12px;"></div>
+          <div style="overflow-x: auto;">
+            <table class="audit-table">
+              <thead>
+                <tr>
+                  <th>Evidence</th>
+                  <th>Timestamp (UTC)</th>
+                  <th>Source</th>
+                  <th>Worker</th>
+                  <th>Violation</th>
+                  <th>Conf</th>
+                </tr>
+              </thead>
+              <tbody id="auditTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT SIDEBAR: LIVE INTELLIGENCE & TUNING -->
+      <aside class="sidebar-stack">
+        <div class="panel">
+          <div class="side-title"><span>Live Compliance Telemetry</span><span id="sparkMeta" style="font-size:11px; color:var(--blue);">Idle</span></div>
+          <canvas id="liveSparkCanvas" class="spark-canvas"></canvas>
+          <div class="side-title" style="margin-top:16px;"><span>Tracked Workers</span><span id="workerListCount">0</span></div>
+          <div id="liveWorkerCards" style="display:grid; gap:8px;">
+            <div style="font-size:13px; color:var(--muted);">Start a live stream or upload video to inspect per-worker PPE status.</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="side-title"><span>Detection &amp; Tracker Tuning</span></div>
+          <div class="tune-row">
+            <div class="tune-head"><span>Confidence Threshold</span><span id="confVal">0.30</span></div>
+            <input id="confSlider" type="range" min="0.15" max="0.75" step="0.05" value="0.30" />
+          </div>
+          <div class="tune-row">
+            <div class="tune-head"><span>NMS IoU Threshold</span><span id="iouVal">0.45</span></div>
+            <input id="iouSlider" type="range" min="0.25" max="0.75" step="0.05" value="0.45" />
+          </div>
+          <div class="tune-row">
+            <div class="tune-head"><span>Temporal Smoothing Window</span><span id="smoothVal">5 frames</span></div>
+            <input id="smoothSlider" type="range" min="1" max="11" step="2" value="5" />
+          </div>
+          <div class="tune-row">
+            <div class="tune-head"><span>Video Frame Stride</span></div>
+            <select id="strideSelect" class="select-dark">
+              <option value="1" selected>1x (Full FPS)</option>
+              <option value="2">2x (Fast CPU)</option>
+            </select>
+          </div>
+          <div class="check-grid">
+            <label><input id="chkHelmet" type="checkbox" checked /> Check Helmet</label>
+            <label><input id="chkVest" type="checkbox" checked /> Check Vest</label>
+            <label><input id="chkTrails" type="checkbox" checked /> Motion Trails</label>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="side-title"><span>Recent Violation Feed</span><button id="miniRefreshBtn" class="btn btn-secondary btn-sm">↻</button></div>
+          <div id="recentIncidentFeed" style="display:grid; gap:8px;">
+            <div style="font-size:13px; color:var(--muted);">No violations logged yet.</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Snapshot Lightbox Modal -->
+  <div id="snapshotModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong id="modalTitle">Violation Evidence Snapshot</strong>
+        <button id="closeModalBtn" class="btn btn-secondary btn-sm">✕ Close</button>
+      </div>
+      <img id="modalImg" style="width:100%; border-radius:10px; max-height:75vh; object-fit:contain;" alt="Evidence snapshot" />
+    </div>
+  </div>
+
+  <script>
+    // --- Elements & State ---
+    const confSlider = document.getElementById("confSlider");
+    const iouSlider = document.getElementById("iouSlider");
+    const smoothSlider = document.getElementById("smoothSlider");
+    confSlider.addEventListener("input", () => { document.getElementById("confVal").textContent = Number(confSlider.value).toFixed(2); });
+    iouSlider.addEventListener("input", () => { document.getElementById("iouVal").textContent = Number(iouSlider.value).toFixed(2); });
+    smoothSlider.addEventListener("input", () => { document.getElementById("smoothVal").textContent = `${smoothSlider.value} frames`; });
+
+    let customZonePoints = [];
+    const zonePresetSelect = document.getElementById("zonePresetSelect");
+    const clearZoneBtn = document.getElementById("clearZoneBtn");
+    const roiCanvas = document.getElementById("roiDrawCanvas");
+    let activeWs = null;
+    let webcamStream = null;
+    let webcamRunning = false;
+    let lastReportSummary = null;
+    let lastAudioChimeAt = 0;
+    const sparkHistory = [];
+
+    function getParams() {
+      const preset = zonePresetSelect.value;
+      const customJson = preset === "custom" && customZonePoints.length >= 3 ? JSON.stringify(customZonePoints) : "";
+      return {
+        conf: confSlider.value,
+        iou: iouSlider.value,
+        smoothing: smoothSlider.value,
+        stride: document.getElementById("strideSelect").value,
+        check_helmet: document.getElementById("chkHelmet").checked,
+        check_vest: document.getElementById("chkVest").checked,
+        draw_trails: document.getElementById("chkTrails").checked,
+        zone_preset: preset === "custom" ? "none" : preset,
+        zone_points: customJson,
+        danger_zone_only: document.getElementById("chkZoneOnly").checked,
+      };
+    }
+
+    // --- Web Audio Gentle Alert Chime ---
+    function playAlertChime() {
+      if (!document.getElementById("chkAudioAlert").checked) return;
+      const now = Date.now();
+      if (now - lastAudioChimeAt < 4000) return;
+      lastAudioChimeAt = now;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(740, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(520, ctx.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.24);
+      } catch (_) {}
+    }
+
+    // --- System Diagnostics ---
+    async function loadSystemInfo() {
+      try {
+        const res = await fetch("/api/system/info");
+        const info = await res.json();
+        const mParams = (info.parameters / 1e6).toFixed(2);
+        document.getElementById("sysBadge").textContent =
+          `${info.architecture} • ${mParams}M Params • ${info.weights_size_mb} MB • ${Object.keys(info.classes).length} Classes`;
+        document.getElementById("kpiDevice").textContent = info.device.toUpperCase();
+      } catch (_) {}
+    }
+
+    // --- KPI & Sidebar Live Updates ---
+    function updateTelemetry(payload) {
+      const workers = payload.worker_count ?? 0;
+      const violations = payload.violation_count ?? 0;
+      const compliant = payload.compliant_count ?? Math.max(0, workers - violations);
+      const compPct = workers > 0 ? Math.round((100 * compliant) / workers) : 100;
+
+      document.getElementById("kpiWorkers").textContent = workers;
+      document.getElementById("kpiWorkersSub").textContent = `Unique tracked: ${payload.unique_workers_tracked ?? workers}`;
+      document.getElementById("kpiCompliance").textContent = `${compPct}%`;
+      document.getElementById("kpiComplianceMeter").style.width = `${compPct}%`;
+      document.getElementById("kpiComplianceMeter").style.background =
+        compPct >= 80 ? "linear-gradient(90deg, #22c55e, #4ade80)" : "linear-gradient(90deg, #ef4444, #f97316)";
+      document.getElementById("kpiComplianceBadge").textContent = violations > 0 ? "BREACH" : "COMPLIANT";
+
+      document.getElementById("kpiViolations").textContent = violations;
+      document.getElementById("kpiViolationDetail").textContent =
+        `No Helmet: ${payload.no_helmet_count ?? 0} • No Vest: ${payload.no_vest_count ?? 0}`;
+      document.getElementById("kpiAlertCard").classList.toggle("alert-active", violations > 0);
+
+      if (payload.inference_ms !== undefined) {
+        document.getElementById("kpiLatency").textContent = `${payload.inference_ms.toFixed(1)} ms`;
+      }
+      if (payload.fps !== undefined) {
+        document.getElementById("kpiFps").textContent = `Throughput: ${payload.fps} FPS`;
+        document.getElementById("sparkMeta").textContent = `${payload.fps} FPS`;
+      }
+
+      // Render Tracked Worker Chips
+      const wList = payload.workers || [];
+      document.getElementById("workerListCount").textContent = wList.length;
+      const cardsEl = document.getElementById("liveWorkerCards");
+      if (wList.length === 0) {
+        cardsEl.innerHTML = `<div style="font-size:13px; color:var(--muted);">No workers currently in frame.</div>`;
+      } else {
+        cardsEl.innerHTML = wList.map((w) => `
+          <div class="worker-chip">
+            <div>
+              <strong>ID #${w.worker_index}</strong>
+              ${w.in_danger_zone ? '<span class="tag tag-zone">ZONE</span>' : ""}
+            </div>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+              <span class="tag ${w.missing_helmet ? "tag-bad" : "tag-ok"}">${w.missing_helmet ? "No Helmet" : "Helmet ✓"}</span>
+              <span class="tag ${w.missing_vest ? "tag-bad" : "tag-ok"}">${w.missing_vest ? "No Vest" : "Vest ✓"}</span>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      // Update Sparkline
+      sparkHistory.push({ workers, violations });
+      if (sparkHistory.length > 50) sparkHistory.shift();
+      drawSparkline();
+
+      if (violations > 0) playAlertChime();
+      if (payload.new_incidents && payload.new_incidents.length > 0) {
+        loadIncidents();
+      }
+    }
+
+    function drawSparkline() {
+      const c = document.getElementById("liveSparkCanvas");
+      const ctx = c.getContext("2d");
+      const w = (c.width = c.clientWidth || 300);
+      const h = (c.height = 110);
+      ctx.clearRect(0, 0, w, h);
+      if (sparkHistory.length < 2) return;
+
+      const maxY = Math.max(3, ...sparkHistory.map((p) => p.workers));
+      const stepX = w / Math.max(1, sparkHistory.length - 1);
+
+      const drawSeries = (key, color, fill) => {
+        ctx.beginPath();
+        sparkHistory.forEach((pt, idx) => {
+          const x = idx * stepX;
+          const y = h - 10 - (pt[key] / maxY) * (h - 24);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      };
+
+      drawSeries("workers", "#22c55e", "rgba(34, 197, 94, 0.14)");
+      drawSeries("violations", "#ef4444", "rgba(239, 68, 68, 0.22)");
+    }
+
+    function drawTimelineChart(timeline) {
+      const c = document.getElementById("videoTimelineCanvas");
+      const ctx = c.getContext("2d");
+      const w = (c.width = c.clientWidth || 680);
+      const h = (c.height = 120);
+      ctx.clearRect(0, 0, w, h);
+      if (!timeline || timeline.length === 0) return;
+
+      const barW = Math.max(2, w / timeline.length);
+      const maxVal = Math.max(2, ...timeline.map((t) => t.workers));
+      timeline.forEach((pt, idx) => {
+        const x = idx * barW;
+        const workerH = (pt.workers / maxVal) * (h - 24);
+        ctx.fillStyle = "rgba(34, 197, 94, 0.45)";
+        ctx.fillRect(x, h - workerH, Math.max(1.5, barW - 1), workerH);
+        if (pt.violations > 0) {
+          const violH = (pt.violations / maxVal) * (h - 24);
+          ctx.fillStyle = "rgba(239, 68, 68, 0.92)";
+          ctx.fillRect(x, h - violH, Math.max(1.5, barW - 1), violH);
+        }
+      });
+    }
+
+    // --- Custom ROI Polygon Drawing ---
+    function redrawRoiCanvas() {
+      const ctx = roiCanvas.getContext("2d");
+      const w = (roiCanvas.width = roiCanvas.clientWidth);
+      const h = (roiCanvas.height = roiCanvas.clientHeight);
+      ctx.clearRect(0, 0, w, h);
+      if (customZonePoints.length === 0) return;
+
+      ctx.strokeStyle = "#f59e0b";
+      ctx.fillStyle = "rgba(245, 158, 11, 0.16)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      customZonePoints.forEach(([nx, ny], i) => {
+        const px = nx * w;
+        const py = ny * h;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      if (customZonePoints.length >= 3) {
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.stroke();
+      customZonePoints.forEach(([nx, ny]) => {
+        ctx.beginPath();
+        ctx.arc(nx * w, ny * h, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fill();
+      });
+    }
+
+    zonePresetSelect.addEventListener("change", () => {
+      const isCustom = zonePresetSelect.value === "custom";
+      clearZoneBtn.classList.toggle("hidden", !isCustom);
+      roiCanvas.classList.toggle("hidden", !isCustom);
+      if (isCustom) redrawRoiCanvas();
+    });
+
+    clearZoneBtn.addEventListener("click", () => {
+      customZonePoints = [];
+      redrawRoiCanvas();
+    });
+
+    roiCanvas.addEventListener("click", (e) => {
+      if (zonePresetSelect.value !== "custom") return;
+      const rect = roiCanvas.getBoundingClientRect();
+      const nx = Number(((e.clientX - rect.left) / rect.width).toFixed(3));
+      const ny = Number(((e.clientY - rect.top) / rect.height).toFixed(3));
+      if (customZonePoints.length >= 4) customZonePoints = [];
+      customZonePoints.push([nx, ny]);
+      redrawRoiCanvas();
+      if (customZonePoints.length >= 3 && activeWs) {
+        // Restart live stream cleanly to apply new custom polygon
+        startWebSocketLive("demo", document.getElementById("liveStreamImg"), document.getElementById("liveStreamBanner"));
+      }
+    });
+
+    // --- Tab Switching & Clean Stream Shutdown ---
+    function stopAllLiveStreams() {
+      if (activeWs) {
+        activeWs.close();
+        activeWs = null;
+      }
+      if (webcamStream) {
+        webcamStream.getTracks().forEach((t) => t.stop());
+        webcamStream = null;
+      }
+      webcamRunning = false;
+      document.getElementById("stopLiveWsBtn").classList.add("hidden");
+      document.getElementById("watchLiveWsBtn").classList.remove("hidden");
+      document.getElementById("startWebcamBtn").classList.remove("hidden");
+      document.getElementById("stopWebcamBtn").classList.add("hidden");
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        stopAllLiveStreams();
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        ["videoTab", "webcamTab", "imageTab", "auditTab"].forEach((id) => {
+          document.getElementById(id).classList.toggle("hidden", id !== btn.dataset.tab);
+        });
+        if (btn.dataset.tab === "auditTab") loadIncidents();
+      });
+    });
+
+    // --- WebSocket Live Engine (Shared for Demo & Server Webcam) ---
+    function startWebSocketLive(sourceKind, imgEl, bannerEl) {
+      stopAllLiveStreams();
+      const p = getParams();
+      const qs = new URLSearchParams({
+        source: sourceKind,
+        camera: "0",
+        conf: p.conf,
+        iou: p.iou,
+        smoothing: p.smoothing,
+        check_helmet: String(p.check_helmet),
+        check_vest: String(p.check_vest),
+        draw_trails: String(p.draw_trails),
+        zone_preset: p.zone_preset,
+        zone_points: p.zone_points,
+        danger_zone_only: String(p.danger_zone_only),
+      });
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live?${qs.toString()}`);
+      activeWs = ws;
+
+      ws.onmessage = (evt) => {
+        const data = JSON.parse(evt.data);
+        if (data.type === "error") {
+          bannerEl.className = "alert-banner alert-red";
+          bannerEl.textContent = `⚠️ ${data.detail}`;
+          return;
+        }
+        imgEl.src = `data:image/jpeg;base64,${data.frame_base64}`;
+        imgEl.classList.remove("hidden");
+        bannerEl.classList.remove("hidden");
+        if (data.violation_count > 0) {
+          bannerEl.className = "alert-banner alert-red";
+          bannerEl.textContent = `⚠️ LIVE ALERT: ${data.alerts.join("  •  ")} (${data.fps} FPS)`;
+        } else {
+          bannerEl.className = "alert-banner alert-green";
+          bannerEl.textContent = `✅ LIVE: ${data.worker_count} Workers Compliant (${data.fps} FPS • ${data.inference_ms} ms)`;
+        }
+        updateTelemetry(data);
+      };
+      ws.onclose = () => { if (activeWs === ws) activeWs = null; };
+    }
+
+    // --- Video Tab Actions ---
+    const dropzone = document.getElementById("videoDropzone");
+    const videoInput = document.getElementById("videoFileInput");
+    const processVideoBtn = document.getElementById("processVideoBtn");
+    const runDemoBtn = document.getElementById("runDemoBtn");
+    let selectedVideoFile = null;
+
+    dropzone.addEventListener("click", () => videoInput.click());
+    dropzone.addEventListener("dragover", (e) => e.preventDefault());
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer.files.length) {
+        selectedVideoFile = e.dataTransfer.files[0];
+        document.getElementById("videoFileName").textContent = selectedVideoFile.name;
+        processVideoBtn.disabled = false;
+      }
+    });
+    videoInput.addEventListener("change", () => {
+      if (videoInput.files.length) {
+        selectedVideoFile = videoInput.files[0];
+        document.getElementById("videoFileName").textContent = selectedVideoFile.name;
+        processVideoBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("watchLiveWsBtn").addEventListener("click", () => {
+      document.getElementById("videoResultWrap").classList.add("hidden");
+      document.getElementById("videoProgressWrap").classList.add("hidden");
+      document.getElementById("liveStreamWrap").classList.remove("hidden");
+      document.getElementById("watchLiveWsBtn").classList.add("hidden");
+      document.getElementById("stopLiveWsBtn").classList.remove("hidden");
+      startWebSocketLive("demo", document.getElementById("liveStreamImg"), document.getElementById("liveStreamBanner"));
+    });
+
+    document.getElementById("stopLiveWsBtn").addEventListener("click", () => {
+      stopAllLiveStreams();
+      document.getElementById("liveStreamWrap").classList.add("hidden");
+    });
+
+    async function pollVideoJob(jobId) {
+      stopAllLiveStreams();
+      document.getElementById("liveStreamWrap").classList.add("hidden");
+      const progressWrap = document.getElementById("videoProgressWrap");
+      const progressFill = document.getElementById("videoProgressFill");
+      const statusText = document.getElementById("videoStatusText");
+      const pctText = document.getElementById("videoPctText");
+      const resultWrap = document.getElementById("videoResultWrap");
+      const livePreview = document.getElementById("jobLivePreview");
+
+      progressWrap.classList.remove("hidden");
+      resultWrap.classList.add("hidden");
+      livePreview.classList.add("hidden");
+
+      while (true) {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const data = await res.json();
+        progressFill.style.width = `${data.progress_pct}%`;
+        pctText.textContent = `${data.progress_pct.toFixed(0)}%`;
+        statusText.textContent =
+          data.status === "processing"
+            ? `Analyzing & tracking frames (${data.processed_frames}/${data.total_frames || "?"})...`
+            : `Status: ${data.status}`;
+
+        if (data.status === "processing" && data.processed_frames > 0) {
+          livePreview.src = `/api/jobs/${jobId}/preview.jpg?t=${Date.now()}`;
+          livePreview.classList.remove("hidden");
+        }
+        if (data.status === "completed") {
+          livePreview.classList.add("hidden");
+          renderVideoResult(data);
+          loadIncidents();
+          break;
+        }
+        if (data.status === "failed") {
+          livePreview.classList.add("hidden");
+          statusText.textContent = `Failed: ${data.error || "Unknown error"}`;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 380));
+      }
+      processVideoBtn.disabled = !selectedVideoFile;
+      runDemoBtn.disabled = false;
+    }
+
+    function renderVideoResult(data) {
+      const s = data.summary;
+      lastReportSummary = s;
+      const alertBanner = document.getElementById("videoAlertBanner");
+      if (s.frames_with_violations > 0) {
+        alertBanner.className = "alert-banner alert-red";
+        alertBanner.innerHTML = `<span>⚠️ PPE VIOLATION DETECTED: ${s.alerts_triggered.join(" • ")}</span><span>Unique Violators: ${s.unique_violators_tracked}/${s.unique_workers_tracked}</span>`;
+      } else {
+        alertBanner.className = "alert-banner alert-green";
+        alertBanner.textContent = `✅ All ${s.unique_workers_tracked} tracked workers remained PPE compliant!`;
+      }
+
+      document.getElementById("kpiWorkers").textContent = s.max_workers_in_frame;
+      document.getElementById("kpiWorkersSub").textContent = `Unique tracked: ${s.unique_workers_tracked}`;
+      document.getElementById("kpiCompliance").textContent = `${s.compliance_rate_pct}%`;
+      document.getElementById("kpiComplianceMeter").style.width = `${s.compliance_rate_pct}%`;
+      document.getElementById("kpiViolations").textContent = s.frames_with_violations;
+      document.getElementById("kpiViolationDetail").textContent = `No Helmet: ${s.frames_with_no_helmet}f • No Vest: ${s.frames_with_no_vest}f`;
+      document.getElementById("kpiLatency").textContent = `${s.avg_inference_ms} ms`;
+      document.getElementById("kpiFps").textContent = `Throughput: ${(1000 / Math.max(1, s.avg_inference_ms)).toFixed(1)} FPS`;
+
+      const player = document.getElementById("outputVideoPlayer");
+      player.src = `${data.output_video_url}?t=${Date.now()}`;
+      document.getElementById("downloadVideoLink").href = data.output_video_url;
+      document.getElementById("videoResultWrap").classList.remove("hidden");
+      drawTimelineChart(s.timeline);
+    }
+
+    function appendCommonParams(fd) {
+      const p = getParams();
+      fd.append("conf", p.conf);
+      fd.append("iou", p.iou);
+      fd.append("smoothing", p.smoothing);
+      fd.append("stride", p.stride);
+      fd.append("check_helmet", p.check_helmet);
+      fd.append("check_vest", p.check_vest);
+      fd.append("draw_trails", p.draw_trails);
+      fd.append("zone_preset", p.zone_preset);
+      fd.append("zone_points", p.zone_points);
+      fd.append("danger_zone_only", p.danger_zone_only);
+    }
+
+    processVideoBtn.addEventListener("click", async () => {
+      if (!selectedVideoFile) return;
+      processVideoBtn.disabled = true;
+      runDemoBtn.disabled = true;
+      const fd = new FormData();
+      fd.append("file", selectedVideoFile);
+      appendCommonParams(fd);
+      const res = await fetch("/api/detect/video", { method: "POST", body: fd });
+      const job = await res.json();
+      await pollVideoJob(job.job_id);
+    });
+
+    runDemoBtn.addEventListener("click", async () => {
+      processVideoBtn.disabled = true;
+      runDemoBtn.disabled = true;
+      const fd = new FormData();
+      appendCommonParams(fd);
+      const res = await fetch("/api/demo/run", { method: "POST", body: fd });
+      const job = await res.json();
+      await pollVideoJob(job.job_id);
+    });
+
+    document.getElementById("downloadReportJsonBtn").addEventListener("click", () => {
+      if (!lastReportSummary) return;
+      const blob = new Blob([JSON.stringify(lastReportSummary, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "ppe_video_report.json";
+      a.click();
+    });
+
+    // --- Live Webcam Tab ---
+    const rawWebcam = document.getElementById("rawWebcamVideo");
+    const webcamImg = document.getElementById("webcamAnnotatedImg");
+    const webcamBanner = document.getElementById("webcamAlertBanner");
+    const canvas = document.createElement("canvas");
+
+    async function browserWebcamLoop() {
+      if (!webcamRunning) return;
+      if (rawWebcam.videoWidth > 0) {
+        canvas.width = rawWebcam.videoWidth;
+        canvas.height = rawWebcam.videoHeight;
+        canvas.getContext("2d").drawImage(rawWebcam, 0, 0);
+        const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.8));
+        if (blob && webcamRunning) {
+          const p = getParams();
+          const fd = new FormData();
+          fd.append("file", blob, "frame.jpg");
+          fd.append("conf", p.conf);
+          fd.append("iou", p.iou);
+          fd.append("check_helmet", p.check_helmet);
+          fd.append("check_vest", p.check_vest);
+          fd.append("zone_preset", p.zone_preset);
+          fd.append("zone_points", p.zone_points);
+          fd.append("danger_zone_only", p.danger_zone_only);
+          try {
+            const res = await fetch("/api/detect/frame", { method: "POST", body: fd });
+            const data = await res.json();
+            webcamImg.src = `data:image/jpeg;base64,${data.annotated_image_base64}`;
+            webcamImg.classList.remove("hidden");
+            webcamBanner.classList.remove("hidden");
+            if (data.violation_count > 0) {
+              webcamBanner.className = "alert-banner alert-red";
+              webcamBanner.textContent = `⚠️ ${data.alerts.join(" • ")} (${data.inference_ms} ms)`;
+            } else {
+              webcamBanner.className = "alert-banner alert-green";
+              webcamBanner.textContent = `✅ Workers: ${data.worker_count} | Safe (${data.inference_ms} ms)`;
+            }
+            updateTelemetry(data);
+          } catch (_) {}
+        }
+      }
+      if (webcamRunning) setTimeout(browserWebcamLoop, 100);
+    }
+
+    document.getElementById("startWebcamBtn").addEventListener("click", async () => {
+      const mode = document.getElementById("webcamMode").value;
+      if (mode === "server_ws") {
+        document.getElementById("startWebcamBtn").classList.add("hidden");
+        document.getElementById("stopWebcamBtn").classList.remove("hidden");
+        startWebSocketLive("webcam", webcamImg, webcamBanner);
+        return;
+      }
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("Browser getUserMedia requires http://localhost:8000 or HTTPS. Use 'Server / Laptop Webcam' mode.");
+        }
+        webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+        rawWebcam.srcObject = webcamStream;
+        webcamRunning = true;
+        document.getElementById("startWebcamBtn").classList.add("hidden");
+        document.getElementById("stopWebcamBtn").classList.remove("hidden");
+        browserWebcamLoop();
+      } catch (err) {
+        webcamBanner.className = "alert-banner alert-red";
+        webcamBanner.textContent = `⚠️ ${err.message}`;
+        webcamBanner.classList.remove("hidden");
+      }
+    });
+
+    document.getElementById("stopWebcamBtn").addEventListener("click", () => {
+      stopAllLiveStreams();
+      webcamImg.classList.add("hidden");
+    });
+
+    // --- Image Inspector ---
+    document.getElementById("detectImageBtn").addEventListener("click", async () => {
+      const input = document.getElementById("imageFileInput");
+      if (!input.files.length) return;
+      const p = getParams();
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
+      fd.append("conf", p.conf);
+      fd.append("iou", p.iou);
+      fd.append("check_helmet", p.check_helmet);
+      fd.append("check_vest", p.check_vest);
+      fd.append("zone_preset", p.zone_preset);
+      fd.append("zone_points", p.zone_points);
+      fd.append("danger_zone_only", p.danger_zone_only);
+      const res = await fetch("/api/detect/image", { method: "POST", body: fd });
+      const data = await res.json();
+
+      const banner = document.getElementById("imageAlertBanner");
+      if (data.violation_count > 0) {
+        banner.className = "alert-banner alert-red";
+        banner.textContent = `⚠️ ALERT: ${data.alerts.join(" • ")} (${data.inference_ms} ms)`;
+      } else {
+        banner.className = "alert-banner alert-green";
+        banner.textContent = `✅ Compliant (${data.worker_count} workers detected, ${data.inference_ms} ms)`;
+      }
+      document.getElementById("annotatedImagePreview").src = `data:image/jpeg;base64,${data.annotated_image_base64}`;
+      document.getElementById("imageWorkerList").innerHTML = data.workers.map((w) => `
+        <div class="worker-chip">
+          <strong>Worker #${w.worker_index} (conf ${w.confidence})</strong>
+          <span>${w.compliant ? "✅ SAFE (Helmet + Vest)" : w.alerts.join(", ")}</span>
+        </div>
+      `).join("");
+      document.getElementById("imageResultWrap").classList.remove("hidden");
+      updateTelemetry(data);
+      loadIncidents();
+    });
+
+    // --- Incident Audit Log & Lightbox ---
+    function openSnapshot(url, title) {
+      document.getElementById("modalTitle").textContent = title;
+      document.getElementById("modalImg").src = url;
+      document.getElementById("snapshotModal").classList.remove("hidden");
+    }
+    document.getElementById("closeModalBtn").addEventListener("click", () => {
+      document.getElementById("snapshotModal").classList.add("hidden");
+    });
+
+    async function loadIncidents() {
+      const filter = document.getElementById("auditFilter").value;
+      const qs = new URLSearchParams({ limit: "40" });
+      if (filter) qs.set("violation_type", filter);
+      const res = await fetch(`/api/incidents?${qs.toString()}`);
+      const data = await res.json();
+
+      const st = data.stats;
+      document.getElementById("auditStatsLine").textContent =
+        `Total Incidents: ${st.total_incidents} • No Helmet: ${st.no_helmet_incidents} • No Vest: ${st.no_vest_incidents} • Zone Breaches: ${st.danger_zone_incidents}`;
+
+      const tbody = document.getElementById("auditTableBody");
+      if (data.incidents.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No violation incidents recorded yet.</td></tr>`;
+      } else {
+        tbody.innerHTML = data.incidents.map((inc) => `
+          <tr>
+            <td>${inc.snapshot_url ? `<img class="incident-thumb" src="${inc.snapshot_url}" onclick="openSnapshot('${inc.snapshot_url}', 'Incident #${inc.id} — ${inc.violations}')" />` : "—"}</td>
+            <td>${inc.created_at.replace("T", " ").replace("+00:00", " UTC")}</td>
+            <td>${inc.source}</td>
+            <td>ID #${inc.track_id}</td>
+            <td><span class="tag tag-bad">${inc.violations}</span>${inc.in_danger_zone ? ' <span class="tag tag-zone">ZONE</span>' : ""}</td>
+            <td>${inc.confidence}</td>
+          </tr>
+        `).join("");
+      }
+
+      const feed = document.getElementById("recentIncidentFeed");
+      if (data.incidents.length === 0) {
+        feed.innerHTML = `<div style="font-size:13px; color:var(--muted);">No violations logged yet.</div>`;
+      } else {
+        feed.innerHTML = data.incidents.slice(0, 5).map((inc) => `
+          <div class="incident-card">
+            ${inc.snapshot_url ? `<img class="incident-thumb" src="${inc.snapshot_url}" onclick="openSnapshot('${inc.snapshot_url}', 'Incident #${inc.id} — ${inc.violations}')" />` : ""}
+            <div style="min-width:0;">
+              <div style="font-weight:700; color:#fca5a5;">${inc.violations}</div>
+              <div style="color:var(--muted); font-size:11.5px;">ID #${inc.track_id} • ${inc.source}</div>
+            </div>
+          </div>
+        `).join("");
+      }
+    }
+
+    document.getElementById("auditFilter").addEventListener("change", loadIncidents);
+    document.getElementById("refreshAuditBtn").addEventListener("click", loadIncidents);
+    document.getElementById("miniRefreshBtn").addEventListener("click", loadIncidents);
+    document.getElementById("clearAuditBtn").addEventListener("click", async () => {
+      await fetch("/api/incidents", { method: "DELETE" });
+      loadIncidents();
+    });
+
+    // Init
+    loadSystemInfo();
+    loadIncidents();
+  </script>
+</body>
+</html>

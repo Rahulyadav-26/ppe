@@ -1,0 +1,361 @@
+"""Video file and webcam processing utilities using OpenCV + FFmpeg."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Iterator
+
+import cv2
+import numpy as np
+
+from ppe_detector.engine import FrameAnalysis, PPEDetector
+from ppe_detector.tracker import WorkerTracker
+
+
+@dataclass
+class VideoProcessingSummary:
+    """Aggregate PPE compliance metrics over a processed video."""
+
+    input_path: str
+    output_path: str
+    width: int
+    height: int
+    fps: float
+    total_frames: int
+    processed_frames: int
+    frames_with_workers: int
+    frames_with_violations: int
+    frames_with_no_helmet: int
+    frames_with_no_vest: int
+    danger_zone_breach_frames: int
+    max_workers_in_frame: int
+    unique_workers_tracked: int
+    unique_violators_tracked: int
+    avg_inference_ms: float
+    compliance_rate_pct: float
+    alerts_triggered: list[str]
+    timeline: list[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def transcode_h264(src_path: Path, dst_path: Path) -> bool:
+    """Re-encode video to H.264/yuv420p so HTML5 browsers and Streamlit play it natively."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return False
+
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        str(src_path),
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-preset",
+        "fast",
+        "-crf",
+        "23",
+    ]
+    ffmpeg_threads = os.environ.get("PPE_FFMPEG_THREADS", "").strip()
+    if ffmpeg_threads.isdigit() and int(ffmpeg_threads) > 0:
+        cmd.extend(["-threads", ffmpeg_threads])
+    cmd.extend([
+        "-movflags",
+        "+faststart",
+        str(dst_path),
+    ])
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return proc.returncode == 0 and dst_path.exists() and dst_path.stat().st_size > 0
+
+
+def process_video_file(
+    detector: PPEDetector,
+    input_path: str | Path,
+    output_path: str | Path,
+    frame_stride: int = 1,
+    max_frames: int | None = None,
+    show_window: bool = False,
+    progress_callback: Callable[[int, int], None] | None = None,
+    frame_callback: Callable[[np.ndarray, FrameAnalysis], None] | None = None,
+) -> VideoProcessingSummary:
+    """Run YOLOv8n PPE detection on a video file and save an annotated MP4."""
+    src = Path(input_path)
+    dst = Path(output_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+
+    cap = cv2.VideoCapture(str(src))
+    if not cap.isOpened():
+        raise ValueError(f"Could not open video file: {src}")
+
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
+    src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    if src_fps <= 1.0 or src_fps > 120.0:
+        src_fps = 25.0
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    stride = max(1, int(frame_stride))
+    out_fps = max(1.0, src_fps / stride)
+
+    temp_raw = dst.with_name(f"{dst.stem}_raw{dst.suffix}")
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(temp_raw), fourcc, out_fps, (width, height))
+    if not writer.isOpened():
+        cap.release()
+        raise RuntimeError(f"Failed to initialize OpenCV VideoWriter at {temp_raw}")
+
+    processed_frames = 0
+    read_frames = 0
+    frames_with_workers = 0
+    frames_with_violations = 0
+    frames_with_no_helmet = 0
+    frames_with_no_vest = 0
+    danger_zone_breach_frames = 0
+    max_workers = 0
+    total_infer_ms = 0.0
+    timeline: list[dict] = []
+
+    tracker = (
+        WorkerTracker(smoothing_window=detector.config.smoothing_window)
+        if detector.config.enable_tracking
+        else None
+    )
+
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            read_frames += 1
+
+            if stride > 1 and (read_frames - 1) % stride != 0:
+                continue
+
+            annotated, analysis = detector.analyze_frame(
+                frame, annotate=True, tracker=tracker
+            )
+            writer.write(annotated)
+
+            processed_frames += 1
+            total_infer_ms += analysis.inference_ms
+            if analysis.worker_count > 0:
+                frames_with_workers += 1
+            if analysis.violation_count > 0:
+                frames_with_violations += 1
+            if analysis.no_helmet_count > 0:
+                frames_with_no_helmet += 1
+            if analysis.no_vest_count > 0:
+                frames_with_no_vest += 1
+            if analysis.danger_zone_breaches > 0:
+                danger_zone_breach_frames += 1
+            max_workers = max(max_workers, analysis.worker_count)
+
+            timeline.append(
+                {
+                    "frame": processed_frames,
+                    "workers": analysis.worker_count,
+                    "compliant": analysis.compliant_count,
+                    "violations": analysis.violation_count,
+                    "no_helmet": analysis.no_helmet_count,
+                    "no_vest": analysis.no_vest_count,
+                }
+            )
+
+            if progress_callback is not None:
+                progress_callback(read_frames, total_frames)
+
+            if frame_callback is not None:
+                frame_callback(annotated, analysis)
+
+            if show_window:
+                cv2.imshow("PPE Detection System (YOLOv8n)", annotated)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), 27):
+                    break
+
+            if max_frames is not None and processed_frames >= max_frames:
+                break
+    finally:
+        cap.release()
+        writer.release()
+        if show_window:
+            cv2.destroyAllWindows()
+
+    if processed_frames == 0:
+        if temp_raw.exists():
+            temp_raw.unlink()
+        raise ValueError(f"No frames could be decoded from video: {src}")
+
+    if not transcode_h264(temp_raw, dst):
+        shutil.move(str(temp_raw), str(dst))
+    elif temp_raw.exists():
+        temp_raw.unlink()
+
+    avg_ms = round(total_infer_ms / processed_frames, 2)
+    if frames_with_workers > 0:
+        compliant_frames = max(0, frames_with_workers - frames_with_violations)
+        compliance_pct = round(100.0 * compliant_frames / frames_with_workers, 1)
+    else:
+        compliance_pct = 100.0
+
+    alerts_triggered: list[str] = []
+    if frames_with_no_helmet > 0:
+        alerts_triggered.append(f"⚠️ NO HELMET ({frames_with_no_helmet} frames)")
+    if frames_with_no_vest > 0:
+        alerts_triggered.append(f"⚠️ NO VEST ({frames_with_no_vest} frames)")
+    if danger_zone_breach_frames > 0:
+        alerts_triggered.append(f"🚨 ZONE BREACH ({danger_zone_breach_frames} frames)")
+
+    # Keep timeline compact for long videos while preserving key frame density
+    if len(timeline) > 150:
+        step = len(timeline) / 150
+        timeline = [timeline[int(i * step)] for i in range(150)]
+
+    return VideoProcessingSummary(
+        input_path=str(src),
+        output_path=str(dst),
+        width=width,
+        height=height,
+        fps=round(out_fps, 2),
+        total_frames=total_frames or read_frames,
+        processed_frames=processed_frames,
+        frames_with_workers=frames_with_workers,
+        frames_with_violations=frames_with_violations,
+        frames_with_no_helmet=frames_with_no_helmet,
+        frames_with_no_vest=frames_with_no_vest,
+        danger_zone_breach_frames=danger_zone_breach_frames,
+        max_workers_in_frame=max_workers,
+        unique_workers_tracked=(
+            len(tracker.unique_workers_seen) if tracker is not None else max_workers
+        ),
+        unique_violators_tracked=(
+            len(tracker.unique_violators_seen)
+            if tracker is not None
+            else (1 if frames_with_violations > 0 else 0)
+        ),
+        avg_inference_ms=avg_ms,
+        compliance_rate_pct=compliance_pct,
+        alerts_triggered=alerts_triggered,
+        timeline=timeline,
+    )
+
+
+def run_webcam_loop(
+    detector: PPEDetector,
+    camera_index: int = 0,
+    output_path: str | Path | None = None,
+) -> None:
+    """Run live OpenCV PPE detection from a webcam device."""
+    cap = cv2.VideoCapture(camera_index)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open webcam index {camera_index}")
+
+    writer: cv2.VideoWriter | None = None
+    if output_path is not None:
+        dst = Path(output_path)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 640
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 480
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 20.0)
+        writer = cv2.VideoWriter(str(dst), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+
+    tracker = (
+        WorkerTracker(smoothing_window=detector.config.smoothing_window)
+        if detector.config.enable_tracking
+        else None
+    )
+
+    print("Live PPE webcam detection started. Press 'q' or ESC to stop.")
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            annotated, analysis = detector.analyze_frame(
+                frame, annotate=True, tracker=tracker
+            )
+            if writer is not None:
+                writer.write(annotated)
+            if analysis.alert_messages:
+                print(" | ".join(analysis.alert_messages), end="\r", flush=True)
+            cv2.imshow("PPE Detection - Webcam (Press Q to quit)", annotated)
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+    finally:
+        cap.release()
+        if writer is not None:
+            writer.release()
+        cv2.destroyAllWindows()
+        print()
+
+
+def iter_mjpeg_frames(
+    detector: PPEDetector,
+    source: int | str | Path,
+    loop: bool = False,
+    max_frames: int | None = None,
+    jpeg_quality: int = 80,
+) -> Iterator[bytes]:
+    """Yield multipart MJPEG chunks of live annotated frames from webcam or video."""
+    cap_source: int | str = source if isinstance(source, int) else str(source)
+    cap = cv2.VideoCapture(cap_source)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video stream source: {source}")
+
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    if fps <= 1.0 or fps > 60.0:
+        fps = 25.0
+    frame_interval = 1.0 / fps if not isinstance(source, int) else 0.0
+    emitted = 0
+    tracker = (
+        WorkerTracker(smoothing_window=detector.config.smoothing_window)
+        if detector.config.enable_tracking
+        else None
+    )
+
+    try:
+        while True:
+            t0 = time.perf_counter()
+            ok, frame = cap.read()
+            if not ok:
+                if loop and not isinstance(source, int):
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    if tracker is not None:
+                        tracker.reset()
+                    continue
+                break
+
+            annotated, _ = detector.analyze_frame(
+                frame, annotate=True, tracker=tracker
+            )
+            ok_enc, buf = cv2.imencode(
+                ".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_quality]
+            )
+            if not ok_enc:
+                continue
+
+            yield (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n"
+            )
+            emitted += 1
+            if max_frames is not None and emitted >= max_frames:
+                break
+
+            if frame_interval > 0.0:
+                elapsed = time.perf_counter() - t0
+                if elapsed < frame_interval:
+                    time.sleep(frame_interval - elapsed)
+    finally:
+        cap.release()

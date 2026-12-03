@@ -1,0 +1,31 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Datasets & training runs
+datasets/
+runs/
+*.zip
+*.tar.gz
+
+# Outputs & temporary uploads
+outputs/
+uploads/
+tmp/
+
+# Secrets & environment files
+.env
+.env.local
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
