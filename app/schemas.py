@@ -1,4 +1,4 @@
-"""Pydantic response schemas for the PPE Detection FastAPI service."""
+"""Pydantic response schemas for the PPE Guard AI FastAPI service."""
 
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class WorkerResult(BaseModel):
     missing_helmet: bool
     missing_vest: bool
     in_danger_zone: bool = False
+    zone_dwell_sec: float = 0.0
+    is_loitering: bool = False
+    is_intrusion: bool = False
     alerts: list[str]
 
 
@@ -46,6 +49,11 @@ class ImageDetectionResponse(BaseModel):
     no_helmet_count: int
     no_vest_count: int
     danger_zone_breaches: int = 0
+    intrusion_count: int = 0
+    loitering_count: int = 0
+    line_in_count: int = 0
+    line_out_count: int = 0
+    tracking_backend: str = "none"
     unique_workers_tracked: int = 0
     unique_violators_tracked: int = 0
     alerts: list[str]
@@ -74,6 +82,11 @@ class VideoSummarySchema(BaseModel):
     frames_with_no_helmet: int
     frames_with_no_vest: int
     danger_zone_breach_frames: int = 0
+    intrusion_frames: int = 0
+    loitering_frames: int = 0
+    line_in_count: int = 0
+    line_out_count: int = 0
+    tracking_backend: str = "bytetrack"
     max_workers_in_frame: int
     unique_workers_tracked: int = 0
     unique_violators_tracked: int = 0
@@ -111,3 +124,9 @@ class IncidentResponse(BaseModel):
 class IncidentListResponse(BaseModel):
     stats: dict[str, Any]
     incidents: list[IncidentResponse]
+
+
+class AlertStatusResponse(BaseModel):
+    channels: dict[str, bool]
+    cooldown_seconds: float
+    recent_deliveries: list[dict[str, Any]]

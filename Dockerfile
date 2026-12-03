@@ -26,7 +26,8 @@ COPY ppe_detector ./ppe_detector
 COPY app ./app
 COPY weights ./weights
 COPY samples ./samples
-COPY detect.py streamlit_app.py pyproject.toml requirements-streamlit.txt README.md ./
+COPY docs ./docs
+COPY config.yaml detect.py streamlit_app.py pyproject.toml requirements-streamlit.txt README.md ./
 
 RUN mkdir -p /app/outputs/incidents /app/outputs/api_jobs /app/uploads && \
     chmod -R 777 /app/outputs /app/uploads /tmp

@@ -1,0 +1,41 @@
+name: CI — PPE Guard AI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install system dependencies (OpenCV & FFmpeg)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0
+
+      - name: Install CPU PyTorch & project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+          pip install -r requirements-streamlit.txt
+
+      - name: Verify Python compilation & config.yaml loading
+        run: |
+          python -m compileall -q ppe_detector app scripts detect.py streamlit_app.py tests
+          python -c "from ppe_detector.config import DetectorConfig; cfg = DetectorConfig.from_yaml(); print('Loaded config:', cfg.tracking_backend, cfg.loitering_threshold_sec)"
+
+      - name: Run automated test suite
+        run: |
+          pytest -v

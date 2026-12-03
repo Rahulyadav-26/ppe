@@ -1,4 +1,4 @@
-"""Benchmark YOLOv8n PPE model latency/FPS and optionally export ONNX."""
+"""Benchmark YOLOv8n PPE model latency/FPS and compare PyTorch (.pt) vs ONNX (.onnx)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cv2
 import numpy as np
 
-from ppe_detector.config import DEFAULT_SAMPLE_VIDEO, DEFAULT_WEIGHTS_PATH, DetectorConfig
+from ppe_detector.config import (
+    DEFAULT_ONNX_PATH,
+    DEFAULT_SAMPLE_VIDEO,
+    DEFAULT_WEIGHTS_PATH,
+    DetectorConfig,
+)
 from ppe_detector.engine import PPEDetector
 
 
@@ -49,6 +54,9 @@ def benchmark_detector(
     arr = np.array(latencies_ms)
     mean_ms = float(np.mean(arr))
     return {
+        "weights": str(weights),
+        "format": "ONNX" if weights.suffix.lower() == ".onnx" else "PyTorch (.pt)",
+        "size_mb": round(weights.stat().st_size / (1024 * 1024), 2),
         "imgsz": imgsz,
         "device": device,
         "runs": runs,
@@ -61,25 +69,50 @@ def benchmark_detector(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark YOLOv8n PPE model.")
+    parser = argparse.ArgumentParser(description="Benchmark YOLOv8n PPE (.pt / .onnx) model.")
     parser.add_argument("--weights", default=str(DEFAULT_WEIGHTS_PATH))
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--export-onnx", action="store_true")
+    parser.add_argument("--compare-onnx", action="store_true")
     args = parser.parse_args()
 
-    report = benchmark_detector(
-        weights=Path(args.weights),
+    weights_path = Path(args.weights)
+    report: dict = {}
+
+    if args.export_onnx or args.compare_onnx:
+        from ultralytics import YOLO
+
+        onnx_target = DEFAULT_ONNX_PATH if weights_path == DEFAULT_WEIGHTS_PATH else weights_path.with_suffix(".onnx")
+        if args.export_onnx or not onnx_target.exists():
+            exported = Path(YOLO(str(weights_path)).export(format="onnx", imgsz=args.imgsz))
+            if exported.resolve() != onnx_target.resolve():
+                onnx_target.write_bytes(exported.read_bytes())
+        report["exported_onnx"] = str(onnx_target)
+
+    pt_res = benchmark_detector(
+        weights=weights_path,
         imgsz=args.imgsz,
         runs=args.runs,
         device=args.device,
     )
-    if args.export_onnx:
-        from ultralytics import YOLO
-
-        onnx_path = YOLO(args.weights).export(format="onnx", imgsz=args.imgsz)
-        report["exported_onnx"] = str(onnx_path)
+    if args.compare_onnx:
+        onnx_target = Path(report["exported_onnx"])
+        onnx_res = benchmark_detector(
+            weights=onnx_target,
+            imgsz=args.imgsz,
+            runs=args.runs,
+            device=args.device,
+        )
+        speedup = round(onnx_res["fps"] / max(0.1, pt_res["fps"]), 2)
+        report["comparison"] = {
+            "pytorch": pt_res,
+            "onnx": onnx_res,
+            "fps_speedup_x": speedup,
+        }
+    else:
+        report.update(pt_res)
 
     print(json.dumps(report, indent=2))
 

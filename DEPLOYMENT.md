@@ -1,15 +1,25 @@
-# PPE Guard AI — Deployment Guide
+# PPE Guard AI — Deployment & Operations Guide
 
-This repository ships ready-to-run deployment configurations for **both** web apps:
+This repository ships production deployment configurations for **both** web apps plus CLI/RTSP edge execution:
 
-- **FastAPI Command Center** ([`app/main.py`](app/main.py)) — Port `8000` (REST, WebSocket `/ws/live`, MJPEG, Video Jobs, SQLite Audit Log, Web UI)
-- **Streamlit Dashboard** ([`streamlit_app.py`](streamlit_app.py)) — Port `8501` (4-tab Python UI)
+- **FastAPI CCTV Command Center** ([`app/main.py`](app/main.py)) — Port `8000` (REST, 4-Cam WebSocket Wall `/ws/live`, RTSP `/api/stream/rtsp`, Video Jobs, SQLite WAL Audit Log, External Alerts)
+- **Streamlit Dashboard** ([`streamlit_app.py`](streamlit_app.py)) — Port `8501` (6-tab Python UI: Video Analytics, WebRTC + RTSP Live Camera, 4-Cam CCTV Wall, Image Inspector, Incident Audit + Alerts, Model & Benchmarks)
 
 ---
 
-## 1. Local Full-Stack Deployment (Docker Compose)
+## 1. Environment & Central Config (`config.yaml` + `.env`)
 
-Runs **both** services together with shared persistent storage in `./outputs` (SQLite audit DB + incident snapshots + annotated videos) and `./uploads`:
+1. Tune thresholds, tracking backend (`bytetrack` / `custom_iou`), danger zone presets, loitering timer, and line counting in [`config.yaml`](config.yaml) without code edits.
+2. Copy [`.env.example`](.env.example) to `.env` and fill any external alert credentials (Telegram, Webhook, or SMTP Email):
+   ```bash
+   cp .env.example .env
+   ```
+
+---
+
+## 2. Local Full-Stack Deployment (Docker Compose)
+
+Runs **both** services together with shared persistent storage in `./outputs` (SQLite WAL audit DB + incident snapshots + annotated videos) and `./uploads`:
 
 ```bash
 docker compose up -d --build
@@ -26,61 +36,21 @@ docker compose down
 
 ---
 
-## 2. Hugging Face Spaces (Free 16 GB RAM Docker Hosting)
+## 3. RTSP / CCTV Camera Testing
 
-Hugging Face Spaces provides free CPU hardware (`2 vCPU`, `16 GB RAM`) ideal for PyTorch + YOLOv8n + FFmpeg.
-
-1. Create a new **Docker Space** at `https://huggingface.co/new-space` (set `app_port: 8000` in the Space `README.md` YAML header).
-2. Push this repository (or upload files including `Dockerfile`, `weights/best.pt`, `samples/sample_construction.mp4`):
-   ```bash
-   git init
-   git add .
-   git commit -m "Deploy PPE Guard AI"
-   huggingface-cli login   # or: hf auth login
-   git remote add space https://huggingface.co/spaces/<YOUR_USERNAME>/<SPACE_NAME>
-   git push space main
-   ```
-
----
-
-## 3. Railway (`railway.toml` + `Dockerfile`)
-
-`railway.toml` is pre-configured with Docker builder and `/api/health` health checks.
+Run directly from CLI:
 
 ```bash
-railway login
-railway init
-railway up
+python detect.py --source rtsp://user:pass@camera-ip:554/stream1 --zone center --count-line vertical_center --stride 2 --notify
 ```
 
-To deploy the Streamlit dashboard as a second Railway service in the same project, set its Docker target/build command or start command to:
-
-```bash
-streamlit run streamlit_app.py --server.port=$PORT --server.address=0.0.0.0 --server.headless=true
-```
+Or connect any RTSP URL directly inside the **FastAPI Web UI** (`Video & RTSP Stream` or `Multi-Cam CCTV Wall (4-Ch)` tabs) or **Streamlit** (`Live Camera / RTSP` tab).
 
 ---
 
-## 4. Render (`render.yaml` Blueprint)
+## 4. Cloud Hosting (Railway / Render / HF Spaces / Streamlit Cloud)
 
-Push this repo to GitHub and connect it via **New → Blueprint** in Render. `render.yaml` automatically provisions the Docker FastAPI web service (`ppe-guard-api`) with health check `/api/health`.
-
----
-
-## 5. Streamlit Community Cloud (`streamlit_app.py`)
-
-For standalone free Streamlit hosting:
-
-1. Push this repo to GitHub.
-2. In Streamlit Community Cloud, select:
-   - **Main file path:** `streamlit_app.py`
-   - **Dependencies:** `requirements-streamlit.txt`
-   - System libraries (`ffmpeg`, `libgl1`, `libglib2.0-0`) are installed automatically from [`packages.txt`](packages.txt), and server/theme settings are read from [`.streamlit/config.toml`](.streamlit/config.toml).
-
----
-
-## Cloud Webcam Note
-
-On remote cloud servers, there is no local `/dev/video0` camera device. Use:
-- **Browser Camera (`getUserMedia`)** mode in the **Live Camera** tab (works automatically over HTTPS on cloud URLs)
-- **Live Stream Sample (WebSocket)** or **Video Upload** / **Image Inspector**
+- **Railway ([`railway.toml`](railway.toml)):** `railway login && railway init && railway up` (health check `/api/health`).
+- **Render ([`render.yaml`](render.yaml)):** Connect repo via **New → Blueprint** (`ppe-guard-api`, single-thread BLAS/FFmpeg guards included for 512 MB free tier).
+- **Hugging Face Spaces:** Create a Docker Space with `app_port: 8000` in the Space `README.md` YAML header and push this repo.
+- **Streamlit Community Cloud:** Select [`streamlit_app.py`](streamlit_app.py); dependencies are installed from [`requirements.txt`](requirements.txt) (or [`requirements-streamlit.txt`](requirements-streamlit.txt)) and [`packages.txt`](packages.txt). Add optional `METERED_DOMAIN` + `METERED_API_KEY` in Secrets for symmetric NAT WebRTC relay, plus optional `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, or `PPE_WEBHOOK_URL` for live external alerts.

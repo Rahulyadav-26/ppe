@@ -1,0 +1,59 @@
+# PPE Guard AI — Central Runtime Configuration
+# Adjust thresholds, tracking backend, safety zones, line counting, and alert channels without code edits.
+
+model:
+  weights_path: weights/best.pt
+  onnx_path: weights/best.onnx
+  conf_threshold: 0.30
+  iou_threshold: 0.45
+  imgsz: 640
+  device: cpu
+  check_helmet: true
+  check_vest: true
+  strict_missing_ppe: true
+  draw_ppe_boxes: true
+
+tracking:
+  backend: bytetrack            # "bytetrack" (Ultralytics Kalman + Hungarian) or "custom_iou"
+  tracker_config: bytetrack.yaml
+  smoothing_window: 5
+  draw_trails: true
+  max_misses: 15
+
+stream:
+  frame_stride: 1
+  rtsp_reconnect_delay_sec: 2.0
+  rtsp_max_retries: 0           # 0 = infinite auto-reconnect on live RTSP streams
+
+zone:
+  preset: none                  # "none", "center", "left", "right"
+  name: High-Risk Zone
+  danger_zone_only: false
+  loitering_threshold_sec: 5.0  # Seconds inside Danger Zone before LOITERING alert triggers
+
+counting:
+  enabled: false
+  preset: vertical_center       # "vertical_center", "horizontal_mid"
+  line_points:
+    - [0.50, 0.14]
+    - [0.50, 0.94]
+  in_label: IN
+  out_label: OUT
+
+alerts:
+  cooldown_seconds: 5.0
+  external_cooldown_seconds: 15.0
+  telegram:
+    enabled: auto               # "auto" (active if env vars exist), true, or false
+    bot_token_env: TELEGRAM_BOT_TOKEN
+    chat_id_env: TELEGRAM_CHAT_ID
+  webhook:
+    enabled: auto               # "auto" (active if PPE_WEBHOOK_URL exists), true, or false
+    url_env: PPE_WEBHOOK_URL
+  email:
+    enabled: auto               # "auto" (active if SMTP_* env vars exist), true, or false
+    smtp_host_env: SMTP_HOST
+    smtp_port: 587
+    smtp_user_env: SMTP_USER
+    smtp_pass_env: SMTP_PASS
+    to_env: ALERT_EMAIL_TO

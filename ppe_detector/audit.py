@@ -24,7 +24,7 @@ DEFAULT_INCIDENTS_DIR = PROJECT_ROOT / "outputs" / "incidents"
 
 @dataclass
 class IncidentRecord:
-    """Single logged PPE violation event with optional evidence snapshot."""
+    """Single logged PPE / safety violation event with optional evidence snapshot."""
 
     id: int
     created_at: str
@@ -46,7 +46,7 @@ class IncidentRecord:
 
 
 class IncidentStore:
-    """Thread-safe SQLite store with cooldown deduplication for PPE violations."""
+    """Thread-safe SQLite store (WAL enabled) with cooldown deduplication for PPE violations."""
 
     def __init__(
         self,
@@ -61,12 +61,16 @@ class IncidentStore:
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._last_logged: dict[tuple[str, int, str], float] = {}
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(
+            str(self.db_path), timeout=10.0, check_same_thread=False
+        )
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
     def _init_schema(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS incidents (
@@ -92,25 +96,56 @@ class IncidentStore:
         annotated_frame: np.ndarray | None = None,
         bypass_cooldown: bool = False,
     ) -> list[IncidentRecord]:
-        """Persist non-compliant worker events with cooldown deduplication."""
+        """Persist non-compliant worker & standalone violation events with cooldown deduplication."""
         violators = [p for p in analysis.persons if not p.is_compliant]
-        if not violators and not analysis.standalone_alerts:
+        standalone = analysis.standalone_alerts
+        if not violators and not standalone:
             return []
 
         now_mono = time.monotonic()
         created_records: list[IncidentRecord] = []
         snapshot_name: str | None = None
 
+        candidates: list[tuple[int, str, bool, bool, bool, float]] = []
+        for person in violators:
+            candidates.append(
+                (
+                    person.worker_index,
+                    " + ".join(person.alerts),
+                    person.missing_helmet,
+                    person.missing_vest,
+                    bool(getattr(person, "in_danger_zone", False)),
+                    float(person.confidence),
+                )
+            )
+        for idx, (_, label, conf) in enumerate(standalone, start=1):
+            candidates.append(
+                (
+                    -idx,
+                    label,
+                    label == "NO HELMET",
+                    label == "NO VEST",
+                    False,
+                    float(conf),
+                )
+            )
+
         with self._lock:
-            for person in violators:
-                v_text = " + ".join(person.alerts)
-                dedup_key = (source, person.worker_index, v_text)
+            for track_id, v_text, miss_h, miss_v, in_zone, conf in candidates:
+                dedup_key = (source, track_id, v_text)
                 prev = self._last_logged.get(dedup_key)
-                if not bypass_cooldown and prev is not None and (now_mono - prev) < self.cooldown_seconds:
+                if (
+                    not bypass_cooldown
+                    and prev is not None
+                    and (now_mono - prev) < self.cooldown_seconds
+                ):
                     continue
 
                 if snapshot_name is None and annotated_frame is not None:
-                    snapshot_name = f"inc_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.jpg"
+                    snapshot_name = (
+                        f"inc_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+                        f"_{uuid.uuid4().hex[:6]}.jpg"
+                    )
                     cv2.imwrite(
                         str(self.snapshots_dir / snapshot_name),
                         annotated_frame,
@@ -129,12 +164,12 @@ class IncidentStore:
                     (
                         ts,
                         source,
-                        person.worker_index,
+                        track_id,
                         v_text,
-                        int(person.missing_helmet),
-                        int(person.missing_vest),
-                        int(getattr(person, "in_danger_zone", False)),
-                        round(float(person.confidence), 3),
+                        int(miss_h),
+                        int(miss_v),
+                        int(in_zone),
+                        round(conf, 3),
                         snapshot_name,
                     ),
                 )
@@ -144,12 +179,12 @@ class IncidentStore:
                         id=int(cur.lastrowid),
                         created_at=ts,
                         source=source,
-                        track_id=person.worker_index,
+                        track_id=track_id,
                         violations=v_text,
-                        missing_helmet=person.missing_helmet,
-                        missing_vest=person.missing_vest,
-                        in_danger_zone=bool(getattr(person, "in_danger_zone", False)),
-                        confidence=round(float(person.confidence), 3),
+                        missing_helmet=miss_h,
+                        missing_vest=miss_v,
+                        in_danger_zone=in_zone,
+                        confidence=round(conf, 3),
                         snapshot_filename=snapshot_name,
                     )
                 )
@@ -159,7 +194,9 @@ class IncidentStore:
 
         return created_records
 
-    def list_incidents(self, limit: int = 100, violation_type: str | None = None) -> list[IncidentRecord]:
+    def list_incidents(
+        self, limit: int = 100, violation_type: str | None = None
+    ) -> list[IncidentRecord]:
         with self._lock:
             if violation_type:
                 rows = self._conn.execute(
@@ -192,12 +229,16 @@ class IncidentStore:
                 FROM incidents
                 """
             ).fetchone()
-        return dict(row) if row else {
-            "total_incidents": 0,
-            "no_helmet_incidents": 0,
-            "no_vest_incidents": 0,
-            "danger_zone_incidents": 0,
-        }
+        return (
+            dict(row)
+            if row
+            else {
+                "total_incidents": 0,
+                "no_helmet_incidents": 0,
+                "no_vest_incidents": 0,
+                "danger_zone_incidents": 0,
+            }
+        )
 
     def export_csv(self) -> str:
         records = self.list_incidents(limit=5000)

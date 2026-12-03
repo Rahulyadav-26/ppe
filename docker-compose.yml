@@ -7,7 +7,12 @@ services:
     container_name: ppe-guard-api
     ports:
       - "8000:8000"
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - PPE_WEBHOOK_URL=${PPE_WEBHOOK_URL:-}
     volumes:
+      - ./config.yaml:/app/config.yaml:ro
       - ./outputs:/app/outputs
       - ./uploads:/app/uploads
     restart: unless-stopped
@@ -20,6 +25,11 @@ services:
     container_name: ppe-guard-streamlit
     ports:
       - "8501:8501"
+    environment:
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - PPE_WEBHOOK_URL=${PPE_WEBHOOK_URL:-}
     volumes:
+      - ./config.yaml:/app/config.yaml:ro
       - ./outputs:/app/outputs
     restart: unless-stopped
