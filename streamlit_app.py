@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pandas as pd
 import streamlit as st
+
+try:
+    import av
+    from streamlit_webrtc import RTCConfiguration, WebRtcMode, webrtc_streamer
+
+    WEBRTC_AVAILABLE = True
+except ImportError:
+    WEBRTC_AVAILABLE = False
 
 from ppe_detector.audit import IncidentStore
 from ppe_detector.config import DEFAULT_SAMPLE_VIDEO, DEFAULT_WEIGHTS_PATH, DetectorConfig
@@ -158,55 +167,140 @@ with tab_video:
         )
 
 with tab_cam:
-    cam_index = st.number_input("Webcam Device Index", min_value=0, max_value=5, value=0, step=1)
-    run_live_cam = st.toggle("🔴 Start Live Webcam Detection")
-    live_alert_slot = st.empty()
-    live_cam_slot = st.empty()
+    cam_mode = st.radio(
+        "Camera Source",
+        options=[
+            "🌐 Browser Live Webcam (Cloud & Local)",
+            "📸 Browser Snapshot (Single Frame)",
+            "💻 Local Server Camera (/dev/video0)",
+        ],
+        horizontal=True,
+    )
 
-    if run_live_cam:
-        cap = cv2.VideoCapture(int(cam_index))
-        if not cap.isOpened():
-            st.error(f"Could not open webcam index {int(cam_index)}.")
+    if cam_mode.startswith("🌐"):
+        if not WEBRTC_AVAILABLE:
+            st.error(
+                "WebRTC live streaming requires `streamlit-webrtc` and `av`. "
+                "Install them or use Browser Snapshot mode."
+            )
         else:
-            tracker = WorkerTracker(smoothing_window=smoothing)
-            try:
-                while run_live_cam:
-                    ok, frame = cap.read()
-                    if not ok:
-                        st.warning("Lost webcam frame stream.")
-                        break
-                    annotated, analysis = detector.analyze_frame(
-                        frame, annotate=True, tracker=tracker
-                    )
-                    if analysis.violation_count > 0:
-                        incident_store.record_analysis(
-                            source="streamlit-webcam",
-                            analysis=analysis,
-                            annotated_frame=annotated,
-                        )
-                        live_alert_slot.error(" | ".join(analysis.alert_messages))
-                    elif analysis.worker_count > 0:
-                        live_alert_slot.success(f"✅ Workers: {analysis.worker_count} | SAFE")
-                    else:
-                        live_alert_slot.info("Scanning for workers...")
-                    live_cam_slot.image(
-                        cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
-                        use_container_width=True,
-                    )
-            finally:
-                cap.release()
+            st.caption(
+                "Streams live frames directly from your browser camera via WebRTC (works on Streamlit Cloud & localhost). "
+                "Click **START** and allow camera permission."
+            )
+            if "webrtc_shared" not in st.session_state:
+                st.session_state["webrtc_shared"] = {
+                    "lock": threading.Lock(),
+                    "detector": detector,
+                    "tracker": WorkerTracker(smoothing_window=smoothing),
+                    "smoothing": smoothing,
+                }
+            shared = st.session_state["webrtc_shared"]
+            with shared["lock"]:
+                shared["detector"] = detector
+                if shared["smoothing"] != smoothing:
+                    shared["tracker"] = WorkerTracker(smoothing_window=smoothing)
+                    shared["smoothing"] = smoothing
 
-    with st.expander("Or capture a single browser snapshot"):
+            def webrtc_video_callback(frame: "av.VideoFrame") -> "av.VideoFrame":
+                bgr = frame.to_ndarray(format="bgr24")
+                with shared["lock"]:
+                    det = shared["detector"]
+                    trk = shared["tracker"]
+                annotated, analysis = det.analyze_frame(bgr, annotate=True, tracker=trk)
+                if analysis.violation_count > 0:
+                    incident_store.record_analysis(
+                        source="browser-webrtc",
+                        analysis=analysis,
+                        annotated_frame=annotated,
+                    )
+                return av.VideoFrame.from_ndarray(annotated, format="bgr24")
+
+            rtc_config = RTCConfiguration(
+                {
+                    "iceServers": [
+                        {"urls": ["stun:stun.l.google.com:19302"]},
+                        {"urls": ["stun:stun1.l.google.com:19302"]},
+                    ]
+                }
+            )
+            webrtc_streamer(
+                key="ppe-live-webrtc",
+                mode=WebRtcMode.SENDRECV,
+                rtc_configuration=rtc_config,
+                video_frame_callback=webrtc_video_callback,
+                media_stream_constraints={
+                    "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
+                    "audio": False,
+                },
+                async_processing=True,
+                video_receiver_size=1,
+                sendback_audio=False,
+            )
+            st.info(
+                "Active violations from the live feed are logged automatically — view evidence in the **Incident Audit Log** tab."
+            )
+
+    elif cam_mode.startswith("📸"):
         cam_img = st.camera_input("Capture webcam frame")
         if cam_img is not None:
             arr = np.frombuffer(cam_img.read(), dtype=np.uint8)
             frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
             annotated, analysis = detector.analyze_frame(frame, annotate=True)
             if analysis.violation_count > 0:
+                incident_store.record_analysis(
+                    source="browser-snapshot",
+                    analysis=analysis,
+                    annotated_frame=annotated,
+                    bypass_cooldown=True,
+                )
                 st.error(" | ".join(analysis.alert_messages))
             else:
                 st.success(f"✅ {analysis.worker_count} workers detected, all compliant.")
             st.image(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB), use_container_width=True)
+
+    else:
+        cam_index = st.number_input("Webcam Device Index", min_value=0, max_value=5, value=0, step=1)
+        run_live_cam = st.toggle("🔴 Start Local OpenCV Webcam")
+        live_alert_slot = st.empty()
+        live_cam_slot = st.empty()
+
+        if run_live_cam:
+            cap = cv2.VideoCapture(int(cam_index))
+            if not cap.isOpened():
+                st.warning(
+                    f"No physical camera found on the server at index {int(cam_index)}. "
+                    "Cloud servers (like Streamlit Community Cloud) do not have a `/dev/video0` webcam attached — "
+                    "use **🌐 Browser Live Webcam (Cloud & Local)** or **📸 Browser Snapshot** instead."
+                )
+            else:
+                tracker = WorkerTracker(smoothing_window=smoothing)
+                try:
+                    while run_live_cam:
+                        ok, frame = cap.read()
+                        if not ok:
+                            st.warning("Lost webcam frame stream.")
+                            break
+                        annotated, analysis = detector.analyze_frame(
+                            frame, annotate=True, tracker=tracker
+                        )
+                        if analysis.violation_count > 0:
+                            incident_store.record_analysis(
+                                source="streamlit-webcam",
+                                analysis=analysis,
+                                annotated_frame=annotated,
+                            )
+                            live_alert_slot.error(" | ".join(analysis.alert_messages))
+                        elif analysis.worker_count > 0:
+                            live_alert_slot.success(f"✅ Workers: {analysis.worker_count} | SAFE")
+                        else:
+                            live_alert_slot.info("Scanning for workers...")
+                        live_cam_slot.image(
+                            cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
+                            use_container_width=True,
+                        )
+                finally:
+                    cap.release()
 
 with tab_image:
     uploaded_img = st.file_uploader("Upload an image", type=["jpg", "jpeg", "png", "webp"])

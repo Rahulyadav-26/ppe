@@ -11,3 +11,5 @@ PyYAML>=6.0.1
 roboflow>=1.1.40
 pytest>=8.0.0
 httpx>=0.27.0
+streamlit-webrtc>=0.48.1
+av>=12.0.0
